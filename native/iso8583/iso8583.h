@@ -37,4 +37,42 @@ typedef struct {
 iso_status iso_parse(const uint8_t *buf, size_t buf_len, iso_message *out);
 iso_status iso_copy_field(const iso_message *msg, int field, char *dst, size_t dst_size);
 
+/* Track 2 decoding (field 35). */
+typedef struct {
+    char pan[20];
+    char expiry[5];
+    char service_code[4];
+    char cardholder_name[27];
+} track2_data;
+
+iso_status track2_decode(const iso_message *msg, const char *cardholder_name, track2_data *out);
+
+/* Terminal profiles (field 41). */
+typedef struct {
+    char terminal_id[9];
+    char merchant_id[16];
+    char mcc[5];
+    int contactless_enabled;
+} terminal_profile;
+
+const terminal_profile *terminal_lookup(const char *terminal_id);
+iso_status terminal_describe(const iso_message *msg, char *out, size_t out_size);
+
+/* EMV chip data (field 55, BER-TLV). */
+#define EMV_MAX_TAGS 32
+#define EMV_MAX_VALUE 64
+
+typedef struct {
+    uint16_t tag;
+    uint8_t length;
+    uint8_t value[EMV_MAX_VALUE];
+} emv_tag;
+
+typedef struct {
+    int count;
+    emv_tag tags[EMV_MAX_TAGS];
+} emv_data;
+
+iso_status emv_parse(const uint8_t *data, size_t data_len, emv_data *out);
+
 #endif
