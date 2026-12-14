@@ -1,0 +1,10 @@
+[project]
+name = "larkspur-core-banking"
+version = "1.4.0"
+description = "Larkspur Bank core banking API: accounts, ledger, transfers, payments and cards."
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
