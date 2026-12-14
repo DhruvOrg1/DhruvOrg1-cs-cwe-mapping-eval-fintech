@@ -26,3 +26,4 @@ class Card(TimestampMixin, Base):
     expiry_month: Mapped[int]
     expiry_year: Mapped[int]
     status: Mapped[CardStatus] = mapped_column(Enum(CardStatus), default=CardStatus.ACTIVE)
+    pin_value: Mapped[str | None] = mapped_column(String(64), nullable=True)

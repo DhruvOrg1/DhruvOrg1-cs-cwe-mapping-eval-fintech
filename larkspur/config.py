@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     lockout_minutes: int = 30
 
     card_token_key: SecretStr
+    screening_api_key: SecretStr
 
     psp_base_url: str = "https://psp.example-acquirer.com/v1"
     psp_api_key: SecretStr
