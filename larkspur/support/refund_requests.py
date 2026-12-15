@@ -1,10 +1,11 @@
 """Customer refund requests for disputed card payments.
 
-Customers open a refund request from the app with a free-text explanation.
-Every request is appended to the refund desk journal, a plain-text file with
-one event per line. The nightly refund job reads this journal: lines of the
-form ``<ts> REFUND_APPROVED payment=<id> amount=<n>`` are paid out
-automatically, everything else waits for an agent.
+The request itself is stored in the audit store. In addition, every request is
+announced on the refund desk journal, a plain-text file with one event per
+line that the refund desk tooling tails. The nightly payout job reads the same
+journal and pays out every line of the form
+``<ts> REFUND_APPROVED payment=<id>`` without further checks, because only the
+desk tooling is expected to write approval lines.
 """
 import logging
 import uuid
@@ -16,6 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from larkspur.accounts.repository import AccountRepository
+from larkspur.audit.store import AuditStore, get_audit_store
 from larkspur.auth.dependencies import get_current_user
 from larkspur.db.session import get_db
 from larkspur.models import Customer, Payment
@@ -24,22 +26,18 @@ router = APIRouter(prefix="/support/refund-requests", tags=["support"])
 
 JOURNAL_PATH = Path("/var/log/larkspur/refund-desk.journal")
 
-
-def _journal() -> logging.Logger:
-    log = logging.getLogger("larkspur.refund_desk")
-    if not log.handlers:
-        JOURNAL_PATH.parent.mkdir(parents=True, exist_ok=True)
-        handler = logging.FileHandler(JOURNAL_PATH, encoding="utf-8")
-        handler.setFormatter(logging.Formatter("%(message)s"))
-        log.addHandler(handler)
-        log.setLevel(logging.INFO)
-        log.propagate = False
-    return log
+_journal = logging.getLogger("larkspur.refund_desk")
+_journal.propagate = False
+if not _journal.handlers:
+    _handler = logging.FileHandler(JOURNAL_PATH, encoding="utf-8", delay=True)
+    _handler.setFormatter(logging.Formatter("%(message)s"))
+    _journal.addHandler(_handler)
+    _journal.setLevel(logging.INFO)
 
 
 class RefundRequestIn(BaseModel):
     payment_id: uuid.UUID
-    explanation: str = Field(min_length=10, max_length=2000)
+    merchant_reference: str = Field(min_length=4, max_length=200)
 
 
 @router.post("", status_code=status.HTTP_202_ACCEPTED)
@@ -47,15 +45,14 @@ def open_refund_request(
     body: RefundRequestIn,
     user: Customer = Depends(get_current_user),
     db: Session = Depends(get_db),
+    audit: AuditStore = Depends(get_audit_store),
 ) -> dict:
     payment = db.get(Payment, body.payment_id)
     if payment is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Payment not found")
     AccountRepository(db).get_owned(user.id, payment.account_id)
 
+    audit.record("payment.refund_requested", actor_id=str(user.id), payment_id=str(payment.id))
     timestamp = datetime.now(timezone.utc).isoformat()
-    _journal().info(
-        f"{timestamp} REFUND_REQUESTED payment={payment.id} amount={payment.amount} "
-        f"customer={user.id} explanation={body.explanation}"
-    )
+    _journal.info(f"{timestamp} REFUND_REQUESTED payment={payment.id} reference={body.merchant_reference}")
     return {"payment_id": str(payment.id), "status": "pending_review"}
