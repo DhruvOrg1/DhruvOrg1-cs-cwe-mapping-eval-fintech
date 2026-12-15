@@ -28,14 +28,17 @@ def open_dispute(
     user: Customer = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> JSONResponse:
+    payment = None
+    account = None
     try:
-        payment = db.scalar(
-            select(Payment)
+        row = db.execute(
+            select(Payment, Account)
             .join(Account, Account.id == Payment.account_id)
             .where(Payment.id == body.payment_id, Account.customer_id == user.id)
-        )
-        if payment is None:
+        ).first()
+        if row is None:
             return JSONResponse(status_code=404, content={"error": "Payment not found"})
+        payment, account = row
         if body.amount > payment.amount:
             return JSONResponse(status_code=422, content={"error": "Dispute exceeds the payment amount"})
         dispute_id = uuid.uuid4()
@@ -52,5 +55,12 @@ def open_dispute(
                 "error": str(exc),
                 "exception_type": type(exc).__name__,
                 "trace": traceback.format_exc(),
+                "debug": {
+                    "customer_email": user.email,
+                    "account_iban": account.iban if account else None,
+                    "account_balance": str(account.balance) if account else None,
+                    "payment_amount": str(payment.amount) if payment else None,
+                    "psp_reference": payment.psp_reference if payment else None,
+                },
             },
         )
