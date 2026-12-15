@@ -1,11 +1,12 @@
-"""End-of-day ledger snapshot used by finance for the general-ledger close.
+"""Intraday ledger position snapshot.
 
-Uses a raw DBAPI connection and a server-side cursor because the snapshot
-query runs against the full ledger table at the end of every business day.
+Treasury polls this every five minutes during business hours to watch the
+bank's liquidity position. Uses a raw DBAPI connection and a server-side
+cursor because the query runs against every active account.
 """
 import csv
 import logging
-from datetime import date
+from datetime import datetime, timezone
 from pathlib import Path
 
 from larkspur.db.session import get_engine
@@ -24,16 +25,17 @@ class LedgerSnapshotJob:
     def __init__(self, output_dir: Path) -> None:
         self._output_dir = output_dir
 
-    def run(self, business_date: date) -> Path:
+    def run(self) -> Path:
+        taken_at = datetime.now(timezone.utc)
         connection = get_engine().raw_connection()
         cursor = connection.cursor()
         cursor.execute(SNAPSHOT_SQL)
 
-        target = self._output_dir / f"ledger-snapshot-{business_date:%Y%m%d}.csv"
+        target = self._output_dir / f"position-{taken_at:%Y%m%dT%H%M%S}.csv"
+        rows = 0
         with target.open("w", newline="", encoding="utf-8") as handle:
             writer = csv.writer(handle)
             writer.writerow(["iban", "currency", "balance", "available_balance"])
-            rows = 0
             while True:
                 batch = cursor.fetchmany(5000)
                 if not batch:
@@ -41,8 +43,7 @@ class LedgerSnapshotJob:
                 writer.writerows(batch)
                 rows += len(batch)
 
-        logger.info("Ledger snapshot written", extra={"context": {"rows": rows, "date": str(business_date)}})
+        cursor.close()
+        connection.close()
+        logger.info("Position snapshot written", extra={"context": {"rows": rows, "taken_at": taken_at.isoformat()}})
         return target
-
-    def run_range(self, dates: list[date]) -> list[Path]:
-        return [self.run(business_date) for business_date in dates]
